@@ -115,6 +115,37 @@ WORKERS=127.0.0.1:50051 go run .
 
 For single-host development set a different gateway GRPC_PORT (e.g. 50052) so it does not conflict with the worker port. The default Compose setup uses separate containers.
 
+## Local validation on macOS (2026-12-12)
+
+Verified on an Apple Silicon Mac Studio (macOS host, Docker Compose, CPU-based JAX workers) using the native ARM64 build of `grpcurl` v1.9.4. The gateway and all three workers ran in separate containers.
+
+| Check | Observed result |
+| --- | --- |
+| Native gRPC prediction via Go gateway to Python/JAX worker | PASS |
+| Worker health and model readiness | 3/3 healthy |
+| Round-robin routing with all workers healthy | 9/9 health RPCs; 3 per worker |
+| gRPC integration suite (REST parity, batch/health, routing, invalid input) | 4/4 passed in 0.098 s |
+| Worker failure detection | 2/3 healthy; gateway reported `degraded` after stopping worker 2 and waiting 10 s |
+| Inference continuity after failure detection | 6/6 successful prediction RPCs via workers 1 and 3; identical predictions |
+
+Integration test output:
+
+```text
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.098s
+
+OK
+```
+
+Degraded-mode health response:
+
+```json
+{"alive_backends":2,"status":"degraded","total_backends":3}
+```
+
+These results validate local cross-language gRPC/Protobuf communication and basic worker-failure isolation. The failure test began after the health probe detected the stopped worker; it does not establish uninterrupted service during the detection window. Routing remained available, but the surviving workers received 2 and 4 requests respectively, so degraded-mode balancing needs improvement. Automatic worker recovery, multi-host deployment, GPU inference and production-scale performance were not verified in this run.
+
 ## Integrate your model
 
 Edit `worker/app/model.py`: implement model loading, `predict` and `batch_predict`. The default example uses JAX JIT and vmap. For model-specific inputs, extend the protobuf contract with new field numbers and update the worker and REST mapping together. Never reuse removed field numbers. The current contract uses repeated doubles and is not intended as an efficient general-purpose tensor serialization protocol.
