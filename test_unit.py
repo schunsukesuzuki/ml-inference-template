@@ -7,6 +7,8 @@ Dockerなしで主要なコンポーネントをテスト
 
 import sys
 import os
+from pathlib import Path
+ROOT = Path(__file__).resolve().parent
 
 # テスト用のモックモジュール
 print("=" * 60)
@@ -74,7 +76,7 @@ print("-" * 60)
 
 try:
     print("  ✓ Testing ModelInference class...")
-    sys.path.insert(0, '/mnt/user-data/outputs/ml-inference-template/worker')
+    sys.path.insert(0, str(ROOT / 'worker'))
     from app.model import ModelInference
     
     model = ModelInference()
@@ -144,7 +146,7 @@ print("-" * 60)
 
 try:
     print("  ✓ Checking Go source code...")
-    go_main_path = "/mnt/user-data/outputs/ml-inference-template/gateway/main.go"
+    go_main_path = ROOT / 'gateway' / 'main.go'
     
     with open(go_main_path, 'r') as f:
         go_code = f.read()
@@ -155,9 +157,9 @@ try:
         ("import (", "Import statement"),
         ("type Backend struct", "Backend struct"),
         ("type LoadBalancer struct", "LoadBalancer struct"),
-        ("func NewLoadBalancer", "Constructor function"),
-        ("func (lb *LoadBalancer) GetNextBackend", "Load balancing method"),
-        ("func healthCheck", "Health check function"),
+        ("func (lb *LoadBalancer) Predict", "gRPC routing method"),
+        ("func (lb *LoadBalancer) getNextBackend", "Load balancing method"),
+        ("func (lb *LoadBalancer) healthCheck", "Health check function"),
         ("func main()", "Main function"),
     ]
     
@@ -184,7 +186,7 @@ try:
     import yaml
     
     # docker-compose.ymlの読み込み
-    with open("/mnt/user-data/outputs/ml-inference-template/docker-compose.yml", 'r') as f:
+    with open(ROOT / 'docker-compose.yml', 'r') as f:
         compose_config = yaml.safe_load(f)
     
     services = compose_config.get('services', {})

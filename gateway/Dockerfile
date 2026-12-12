@@ -1,32 +1,22 @@
-# Build stage
-FROM golang:1.21-alpine AS builder
+FROM golang:1.23-bookworm AS builder
 
-WORKDIR /build
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+RUN go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.35.2 \
+    && go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
 
-# Copy go mod files
-COPY go.mod go.sum* ./
+WORKDIR /build/gateway
+COPY gateway/ ./
+COPY proto/ /build/proto/
+RUN protoc -I /build/proto \
+    --go_out=. --go_opt=module=github.com/ml-inference-template/gateway \
+    --go-grpc_out=. --go-grpc_opt=module=github.com/ml-inference-template/gateway \
+    /build/proto/inference.proto
+RUN go mod tidy && go test ./... && CGO_ENABLED=0 go build -trimpath -o /gateway .
 
-# Download dependencies
-RUN go mod download
-
-# Copy source code
-COPY . .
-
-# Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o gateway .
-
-# Runtime stage
-FROM alpine:latest
-
-RUN apk --no-cache add ca-certificates
-
-WORKDIR /app
-
-# Copy binary from builder
-COPY --from=builder /build/gateway .
-
-# Expose port
-EXPOSE 8080
-
-# Run the gateway
-CMD ["./gateway"]
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates && adduser -D -u 1000 appuser
+COPY --from=builder /gateway /usr/local/bin/gateway
+USER appuser
+EXPOSE 8080 50051
+ENTRYPOINT ["/usr/local/bin/gateway"]

@@ -1,35 +1,21 @@
 FROM python:3.11-slim
-
-# 作業ディレクトリの設定
 WORKDIR /app
-
-# システム依存関係のインストール
-RUN apt-get update && apt-get install -y \
-    build-essential \
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-# Python依存関係のコピーとインストール
-COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+ARG JAX_EXTRA=cpu
+COPY worker/requirements.txt ./
+RUN case "$JAX_EXTRA" in cpu|cuda12) ;; *) exit 1 ;; esac \
+    && sed -i "s/^jax\[cpu\]==/jax[$JAX_EXTRA]==/" requirements.txt \
+    && pip install --no-cache-dir -r requirements.txt
 
-# アプリケーションコードのコピー
-COPY app/ ./app/
-
-# モデルファイルがある場合はここでコピー
-# COPY models/ ./models/
-
-# ポートの公開
-EXPOSE 8000
-
-# 非rootユーザーで実行（セキュリティのため）
-RUN useradd -m -u 1000 appuser && \
-    chown -R appuser:appuser /app
+COPY proto/ ./proto/
+RUN python -m grpc_tools.protoc -I ./proto --python_out=. --grpc_python_out=. ./proto/inference.proto
+COPY worker/app/ ./app/
+RUN python -m compileall -q app inference_pb2.py inference_pb2_grpc.py \
+    && useradd -m -u 1000 appuser && chown -R appuser:appuser /app
 USER appuser
-
-# ヘルスチェック
+EXPOSE 8000 50051
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD python -c "import requests; requests.get('http://localhost:8000/health')"
-
-# アプリケーションの起動
+    CMD python -c "import grpc, inference_pb2 as p, inference_pb2_grpc as s; c=grpc.insecure_channel('localhost:50051'); assert s.InferenceServiceStub(c).Health(p.HealthRequest(), timeout=5).model_loaded"
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

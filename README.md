@@ -1,524 +1,132 @@
 # ML Inference Template
 
-Note: this is prototype version implementing with gai
+An AI-assisted prototype for serving ML models with a **Go gateway + Python/JAX workers**, now with a versioned gRPC/Protocol Buffers service contract. The sample model is a dummy linear model; replace it with your own trained model.
 
-A production-ready template for deploying machine learning models with **Go Gateway + Python Workers** architecture.
+## Architecture
 
-[![Tests](https://img.shields.io/badge/tests-passing-brightgreen)]()
-[![Python](https://img.shields.io/badge/python-3.10+-blue)]()
-[![Go](https://img.shields.io/badge/go-1.21+-00ADD8)]()
-[![Docker](https://img.shields.io/badge/docker-ready-2496ED)]()
-[![License](https://img.shields.io/badge/license-MIT-green)]()
-
-## 🌟 Features
-
-- **🚀 High Performance**: Go gateway for low-latency load balancing
-- **🔄 Load Balancing**: Round-robin distribution with automatic health checks
-- **🐍 Python ML Stack**: Full support for JAX, NumPyro, PyTorch, TensorFlow
-- **📦 Docker Ready**: One-command deployment with Docker Compose
-- **🎯 GPU Support**: Built-in CUDA configuration for GPU acceleration
-- **🔧 Easy Customization**: Drop in your model with minimal code changes
-- **📊 Auto Scaling**: Horizontal scaling by adding more workers
-- **✅ Production Ready**: Comprehensive testing and validation
-
-## 🏗️ Architecture
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    Client Requests                      │
-└────────────────────┬────────────────────────────────────┘
-                     │
-                     ▼
-         ┌───────────────────────┐
-         │   Go Gateway          │  ← Fast, low-latency
-         │   :8080               │     Load balancer
-         │   - Load Balancing    │
-         │   - Health Checks     │
-         │   - Request Routing   │
-         └───────────┬───────────┘
-                     │
-        ┌────────────┼────────────┐
-        │            │            │
-        ▼            ▼            ▼
-   ┌────────┐  ┌────────┐  ┌────────┐
-   │Worker 1│  │Worker 2│  │Worker 3│  ← Python + FastAPI
-   │:8001   │  │:8002   │  │:8003   │     ML Inference
-   │GPU 0   │  │GPU 1   │  │CPU     │
-   └────────┘  └────────┘  └────────┘
-   
-   JAX/NumPyro/PyTorch/TensorFlow/Scikit-learn...
+```text
+REST / JSON client                    Native gRPC client
+       :8080                                  :50051
+          |                                      |
+          +-------- Go inference gateway --------+
+                    round-robin + health probes
+                      |       |       |
+               gRPC / Protobuf (inference.v1)
+                      |       |       |
+                   Worker 1 Worker 2 Worker 3
+                    Python / JAX (CPU or GPU)
 ```
 
-### Why This Architecture?
+The gateway translates the existing REST prediction, batch and health endpoints into typed RPCs. Native gRPC clients can call the same gateway without JSON translation. FastAPI remains available through the gateway for documentation and auxiliary endpoints; its model is shared with the worker's gRPC service. The inference gateway selects healthy workers using round-robin routing. It propagates request cancellation and deadlines and does not automatically retry predictions. Workers serialize model execution within each process to avoid concurrent access to the same model instance; parallelism comes from multiple workers and JAX batch vectorization.
 
-| Component | Technology | Reason |
-|-----------|-----------|---------|
-| **Gateway** | Go | Ultra-fast (near C performance), low memory, true concurrency |
-| **Workers** | Python | Rich ML ecosystem, easy model integration |
-| **Communication** | HTTP/REST | Simple, debuggable, upgradable to gRPC |
+| Layer | Technology |
+| --- | --- |
+| Gateway | Go, grpc-go |
+| Service contract | Protocol Buffers, `proto/inference.proto` |
+| Worker | Python, grpcio, JAX, FastAPI |
+| Deployment | Docker Compose, CPU or NVIDIA CUDA 12 |
+| Verification | Go unit tests, Python gRPC integration tests, REST API tests |
 
-### Key Benefits
+This is a replicated inference-serving template, not a complete multi-agent orchestration or consensus implementation.
 
-✅ **No GIL Issues**: Each worker is a separate Python process  
-✅ **GPU Isolation**: Assign different GPUs to different workers  
-✅ **Fault Tolerance**: One worker failure doesn't affect others  
-✅ **True Parallelism**: Go's goroutines handle thousands of concurrent requests  
-✅ **Easy Scaling**: Add more workers with a single command  
+## Run
 
-## 🚀 Quick Start
+Install Docker and Docker Compose. Commands below use Compose v2; the existing Makefile uses the `docker-compose` command.
 
-### Prerequisites
-
-- Docker 20.10+
-- Docker Compose 1.29+
-- (Optional for GPU) NVIDIA Docker runtime
-
-### 1. Download and Extract
-
-```bash
-tar -xzf ml-inference-template-v2-final.tar.gz
-cd ml-inference-template
+```sh
+docker compose build
+docker compose up -d
+curl -f http://localhost:8080/gateway/health
 ```
 
-### 2. Build and Start
+Wait for healthy workers before testing. Both host ports are bound to loopback by default: REST `8080`, gRPC `50051`. Worker ports stay on the Compose network. Go and Python protobuf stubs are generated from the same schema during image builds; no generated stubs are checked in.
 
-```bash
-# CPU version
-make build
-make up
+For the NVIDIA GPU configuration (three GPU IDs 0, 1, 2 by default; adjust to match your machine):
 
-# GPU version
-make build-gpu
-make up-gpu
+```sh
+docker compose -f docker-compose.gpu.yml up --build -d
 ```
 
-### 3. Test
+The GPU build installs the CUDA 12 JAX extra. It requires a compatible NVIDIA driver and container runtime; macOS/Apple Silicon users should use the CPU configuration unless they adapt the worker image.
 
-```bash
-# Quick test
-make test
+## REST API (backward compatible prediction payloads)
 
-# Comprehensive test
-python3 test_api.py
-```
-
-### 4. Use the API
-
-```bash
-# Single prediction
+```sh
 curl -X POST http://localhost:8080/predict \
-  -H "Content-Type: application/json" \
-  -d '{"input_data": [1.0, 2.0, 3.0, 4.0]}'
+  -H 'Content-Type: application/json' \
+  -d '{"input_data":[1,2,3,4],"return_probabilities":true}'
 
-# Response
-{
-  "prediction": [4.057919025421143],
-  "worker_id": "worker1",
-  "inference_time_ms": 2.34
-}
-```
-
-## 📖 API Documentation
-
-Once running, access interactive API docs at:
-- **Swagger UI**: http://localhost:8080/docs
-- **ReDoc**: http://localhost:8080/redoc
-
-### Available Endpoints
-
-#### Gateway Endpoints
-
-```bash
-GET  /gateway/health    # Gateway health status
-GET  /gateway/info      # Gateway information
-```
-
-#### Inference Endpoints (proxied through gateway)
-
-```bash
-POST /predict           # Single inference
-POST /batch_predict     # Batch inference
-GET  /health           # Worker health check
-```
-
-### Example Requests
-
-#### Single Prediction
-
-```bash
-curl -X POST http://localhost:8080/predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "input_data": [1.0, 2.0, 3.0, 4.0],
-    "return_probabilities": false
-  }'
-```
-
-#### Batch Prediction
-
-```bash
 curl -X POST http://localhost:8080/batch_predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "batch_input": [
-      [1.0, 2.0, 3.0, 4.0],
-      [5.0, 6.0, 7.0, 8.0]
-    ]
-  }'
+  -H 'Content-Type: application/json' \
+  -d '[{"input_data":[1,2,3,4]},{"input_data":[2,3,4,5]}]'
 ```
 
-## 🎯 Integrating Your Model
+Other endpoints: `/health`, `/gateway/health`, `/gateway/info`, `/docs`, `/redoc`, `/openapi.json`, `/metrics`. The prediction response includes `prediction`, `worker_id`, `inference_time_ms`, and optional/nullable `probabilities`. Invalid RPC inputs map to HTTP 422, unavailable workers to 503, and deadline expiry to 504.
 
-### Step 1: Edit `worker/app/model.py`
+## Native gRPC API
 
-Replace the `ModelInference` class with your model:
+Use `grpcurl` with the checked-in schema (server reflection is not required):
 
-```python
-# worker/app/model.py
+```sh
+grpcurl -plaintext -import-path proto -proto inference.proto \
+  -d '{"inputData":[1,2,3,4]}' \
+  localhost:50051 inference.v1.InferenceService/Predict
 
-import torch
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
+grpcurl -plaintext -import-path proto -proto inference.proto \
+  -d '{"requests":[{"inputData":[1,2,3,4]},{"inputData":[2,3,4,5]}]}' \
+  localhost:50051 inference.v1.InferenceService/BatchPredict
 
-class ModelInference:
-    def __init__(self):
-        # Load your model
-        self.model = AutoModelForSequenceClassification.from_pretrained("your-model")
-        self.tokenizer = AutoTokenizer.from_pretrained("your-model")
-        
-    def predict(self, input_data, return_probabilities=False):
-        # Your inference logic
-        inputs = self.tokenizer(input_data, return_tensors="pt")
-        outputs = self.model(**inputs)
-        
-        return {
-            "prediction": outputs.logits.argmax(-1).tolist(),
-            "probabilities": outputs.logits.softmax(-1).tolist() if return_probabilities else None
-        }
+grpcurl -plaintext -import-path proto -proto inference.proto \
+  -d '{}' localhost:50051 inference.v1.InferenceService/Health
 ```
 
-### Step 2: Update Dependencies
+See [the versioned service definition](proto/inference.proto). Native clients receive protobuf messages, while REST clients keep JSON arrays and snake_case field names.
 
-```txt
-# worker/requirements.txt
+## Test
 
-# Add your required packages
-transformers==4.35.0
-torch==2.1.0
+```sh
+# Go unit tests run in the gateway build.
+docker compose build gateway
+# End-to-end native gRPC, REST parity, batch, health, routing and invalid input tests:
+docker compose exec -T worker1 python - < test_grpc.py
+# Existing REST integration tests (requires requests on the host):
+python test_api.py
+# Or make test-grpc with the legacy docker-compose binary.
 ```
 
-### Step 3: Rebuild and Deploy
+For local development, generate Python bindings with `grpcio-tools` (from the repository root):
 
-```bash
-make rebuild-worker  # Rebuild workers only
-make restart         # Restart all services
+```sh
+python -m grpc_tools.protoc -I proto --python_out=worker --grpc_python_out=worker proto/inference.proto
+cd worker
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-**That's it!** The Go gateway, load balancing, health checks, and all infrastructure remain unchanged.
+For Go, install protoc and the pinned protoc-gen-go / protoc-gen-go-grpc versions shown in `gateway/Dockerfile`, then generate from the root:
 
-## 🔧 Configuration
-
-### Scaling Workers
-
-```bash
-# Scale to 5 workers
-make scale-workers N=5
-
-# Or manually edit docker-compose.yml
+```sh
+protoc -I proto --go_out=gateway --go_opt=module=github.com/ml-inference-template/gateway \
+  --go-grpc_out=gateway --go-grpc_opt=module=github.com/ml-inference-template/gateway proto/inference.proto
+cd gateway
+go mod tidy
+go test ./...
+WORKERS=127.0.0.1:50051 go run .
 ```
 
-### GPU Assignment
+For single-host development set a different gateway GRPC_PORT (e.g. 50052) so it does not conflict with the worker port. The default Compose setup uses separate containers.
 
-Edit `docker-compose.gpu.yml`:
+## Integrate your model
 
-```yaml
-worker1:
-  environment:
-    - CUDA_VISIBLE_DEVICES=0  # GPU 0
-    
-worker2:
-  environment:
-    - CUDA_VISIBLE_DEVICES=1  # GPU 1
-```
+Edit `worker/app/model.py`: implement model loading, `predict` and `batch_predict`. The default example uses JAX JIT and vmap. For model-specific inputs, extend the protobuf contract with new field numbers and update the worker and REST mapping together. Never reuse removed field numbers. The current contract uses repeated doubles and is not intended as an efficient general-purpose tensor serialization protocol.
 
-### Performance Tuning
+Workers are explicitly configured via the gateway's `WORKERS` environment variable (comma-separated gRPC host:port pairs). For more replicas, add named services and include their addresses. The gateway's native gRPC port can be set with `GRPC_PORT`, its REST port with `PORT`, and the worker documentation proxy port with `WORKER_HTTP_PORT`.
 
-Edit `gateway/main.go`:
+## Limitations and roadmap
 
-```go
-// Adjust health check interval
-const healthCheckInterval = 10 * time.Second
+- Prototype: no production security or performance claims. RPC traffic is plaintext inside the local Compose network. Before remote deployment add TLS/mTLS, authentication, authorization, quotas and appropriate network controls.
+- One gateway is a single point of failure; no dynamic service discovery, autoscaling, multi-host orchestration, distributed tracing or distributed consensus yet.
+- The RPC deadline does not preempt JAX computation already executing on a worker.
+- The custom Health RPC reports model readiness; the standard gRPC health-checking protocol is not yet implemented.
+- Future: standard gRPC health service, TLS, Kubernetes manifests, Prometheus, OpenTelemetry, service discovery, load-aware scheduling, versioned model routing and multi-agent service contracts.
 
-// Adjust request timeout
-const requestTimeout = 30 * time.Second
-```
-
-## 📊 Supported ML Frameworks
-
-This template works with any Python ML framework:
-
-### ✅ Verified Frameworks
-
-- **JAX / NumPyro** - Bayesian inference (included)
-- **PyTorch** - Deep learning
-- **TensorFlow / Keras** - Deep learning
-- **Scikit-learn** - Classical ML
-- **XGBoost / LightGBM** - Gradient boosting
-- **Hugging Face Transformers** - NLP models
-- **ONNX Runtime** - Optimized inference
-
-### Integration Examples
-
-See `examples/` directory:
-- `sentiment_analysis_model.py` - Hugging Face example
-- `INTEGRATION_GUIDE.md` - Complete integration guide
-
-## 🧪 Testing
-
-### Unit Tests
-
-```bash
-python3 test_unit.py
-```
-
-Output:
-```
-============================================================
-ML Inference Template - Unit Tests
-============================================================
-
-[1] Import Tests                                      ✓
-[2] Model Class Tests                                 ✓
-[3] FastAPI Application Tests                         ✓
-[4] Go Code Validation                                ✓
-[5] Docker Configuration Validation                   ✓
-
-Total Tests: 8
-Passed: 8 ✓
-Success Rate: 100.0%
-
-🎉 ALL TESTS PASSED!
-```
-
-### API Tests
-
-```bash
-python3 test_api.py
-```
-
-### Load Testing
-
-```bash
-python3 test_api.py --concurrent 10 --requests 1000
-```
-
-## 📈 Performance
-
-Typical performance metrics:
-
-| Metric | Value |
-|--------|-------|
-| Gateway Latency | ~0.5ms |
-| Single Inference | 2-10ms (model dependent) |
-| Throughput | 100-1000 req/s (depends on workers) |
-| Memory (Gateway) | ~10MB |
-| Memory (Worker) | Depends on model |
-
-### Scaling Example
-
-```
-1 Worker:  ~100 req/s
-3 Workers: ~300 req/s
-5 Workers: ~500 req/s
-10 Workers: ~1000 req/s
-```
-
-## 🚀 Deployment
-
-### Docker Compose (Development)
-
-```bash
-make up
-```
-
-### Kubernetes (Production)
-
-```yaml
-# Example k8s deployment
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: ml-gateway
-spec:
-  replicas: 3
-  selector:
-    matchLabels:
-      app: ml-gateway
-  template:
-    metadata:
-      labels:
-        app: ml-gateway
-    spec:
-      containers:
-      - name: gateway
-        image: your-registry/ml-gateway:v2
-        ports:
-        - containerPort: 8080
-```
-
-See `kubernetes/` directory for complete manifests (coming soon).
-
-## 🔒 Production Considerations
-
-### Security
-
-- [ ] Add authentication (JWT, API keys)
-- [ ] Enable HTTPS/TLS
-- [ ] Set up rate limiting
-- [ ] Implement request validation
-- [ ] Add CORS configuration
-
-### Monitoring
-
-- [ ] Integrate Prometheus metrics
-- [ ] Set up Grafana dashboards
-- [ ] Enable distributed tracing (Jaeger)
-- [ ] Configure logging (ELK stack)
-
-### High Availability
-
-- [ ] Deploy multiple gateway instances
-- [ ] Use external load balancer (nginx, HAProxy)
-- [ ] Implement circuit breakers
-- [ ] Add retry logic with exponential backoff
-
-## 🛠️ Troubleshooting
-
-### Workers not responding
-
-```bash
-# Check worker logs
-make logs-workers
-
-# Check worker health
-curl http://localhost:8001/health
-curl http://localhost:8002/health
-curl http://localhost:8003/health
-```
-
-### Gateway cannot connect to workers
-
-```bash
-# Check gateway logs
-make logs-gateway
-
-# Verify network
-docker network ls
-docker network inspect ml-inference-template_default
-```
-
-### Model loading errors
-
-```bash
-# Check worker startup logs
-docker-compose logs worker1
-
-# Verify dependencies
-docker-compose exec worker1 pip list
-```
-
-### Port already in use
-
-```bash
-# Change port in docker-compose.yml
-ports:
-  - "9090:8080"  # Use port 9090 instead
-```
-
-## 📚 Advanced Topics
-
-### gRPC Integration
-
-For higher performance, migrate to gRPC:
-
-See `grpc-ml-template/` directory for:
-- Protocol Buffers definitions
-- gRPC server implementation
-- gRPC client (Go gateway)
-
-Performance improvement: **3-10x faster** than HTTP/JSON
-
-### Multi-Model Support
-
-Run multiple models in the same infrastructure:
-
-```python
-class MultiModelInference:
-    def __init__(self):
-        self.models = {
-            "sentiment": load_sentiment_model(),
-            "translation": load_translation_model(),
-            "summarization": load_summarization_model(),
-        }
-    
-    def predict(self, input_data, model_name="sentiment"):
-        model = self.models[model_name]
-        return model(input_data)
-```
-
-### Pipeline Inference
-
-Chain multiple models:
-
-```
-Input → Model1 (preprocessing) 
-      → Model2 (feature extraction) 
-      → Model3 (classification)
-      → Output
-```
-
-## 🤝 Contributing
-
-Contributions are welcome! Please:
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests
-5. Submit a pull request
-
-## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## 🙏 Acknowledgments
-
-- FastAPI for the excellent web framework
-- JAX team for high-performance numerical computing
-- Go community for the robust standard library
-
-## 📞 Support
-
-- 📖 [Documentation](README.md)
-- 🐛 [Issue Tracker](https://github.com/your-repo/issues)
-- 💬 [Discussions](https://github.com/your-repo/discussions)
-
-## 🗺️ Roadmap
-
-- [x] Basic Go + Python architecture
-- [x] Docker Compose support
-- [x] GPU support
-- [x] Comprehensive testing
-- [ ] gRPC support
-- [ ] Kubernetes manifests
-- [ ] Prometheus metrics
-- [ ] Grafana dashboards
-- [ ] Multi-model support
-- [ ] A/B testing framework
-- [ ] Distributed tracing
-- [ ] Auto-scaling policies
-
----
-
-**Built with ❤️ for the ML community**
-
-*Ready to deploy your ML models in production? Get started now!*
+License: MIT.

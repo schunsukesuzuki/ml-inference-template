@@ -3,13 +3,14 @@ version: '3.8'
 services:
   gateway:
     build:
-      context: ./gateway
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: gateway/Dockerfile
     container_name: ml-gateway
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:50051:50051"
     environment:
-      - WORKERS=worker1:8000,worker2:8000,worker3:8000
+      - WORKERS=worker1:50051,worker2:50051,worker3:50051
       - PORT=8080
     depends_on:
       - worker1
@@ -26,8 +27,8 @@ services:
 
   worker1:
     build:
-      context: ./worker
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: worker/Dockerfile
     container_name: ml-worker-1
     environment:
       - WORKER_ID=1
@@ -43,8 +44,8 @@ services:
 
   worker2:
     build:
-      context: ./worker
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: worker/Dockerfile
     container_name: ml-worker-2
     environment:
       - WORKER_ID=2
@@ -60,8 +61,8 @@ services:
 
   worker3:
     build:
-      context: ./worker
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: worker/Dockerfile
     container_name: ml-worker-3
     environment:
       - WORKER_ID=3

@@ -4,6 +4,7 @@ import os
 import logging
 from typing import List, Optional
 import time
+import threading
 
 # ここに自分のモデルをインポート
 from .model import ModelInference
@@ -23,6 +24,8 @@ app = FastAPI(
 
 # グローバル変数でモデルを保持
 model_inference = None
+grpc_server = None
+model_lock = threading.Lock()
 worker_id = os.getenv("WORKER_ID", "unknown")
 gpu_id = os.getenv("CUDA_VISIBLE_DEVICES", "cpu")
 
@@ -57,13 +60,15 @@ class HealthResponse(BaseModel):
 @app.on_event("startup")
 async def startup_event():
     """起動時にモデルをロード"""
-    global model_inference
+    global model_inference, grpc_server
     
     logger.info(f"Starting Worker {worker_id} on GPU/Device: {gpu_id}")
     
     try:
         # モデルの初期化
         model_inference = ModelInference()
+        from .grpc_service import start_grpc
+        grpc_server = start_grpc(model_inference, worker_id, gpu_id, model_lock)
         logger.info(f"Model loaded successfully on Worker {worker_id}")
     except Exception as e:
         logger.error(f"Failed to load model: {e}")
@@ -73,6 +78,8 @@ async def startup_event():
 async def shutdown_event():
     """シャットダウン時のクリーンアップ"""
     logger.info(f"Shutting down Worker {worker_id}")
+    if grpc_server is not None:
+        grpc_server.stop(grace=5).wait(timeout=6)
 
 @app.get("/", response_model=dict)
 async def root():
@@ -115,10 +122,11 @@ async def predict(request: PredictionRequest):
         start_time = time.time()
         
         # 推論実行
-        prediction = model_inference.predict(
-            request.input_data,
-            return_probabilities=request.return_probabilities
-        )
+        with model_lock:
+            prediction = model_inference.predict(
+                request.input_data,
+                return_probabilities=request.return_probabilities
+            )
         
         inference_time = (time.time() - start_time) * 1000  # ms
         
@@ -167,7 +175,10 @@ async def batch_predict(requests: List[PredictionRequest]):
         
         # バッチ推論実行
         batch_input = [req.input_data for req in requests]
-        predictions = model_inference.batch_predict(batch_input)
+        if not requests:
+            raise HTTPException(status_code=422, detail="batch must not be empty")
+        with model_lock:
+            predictions = model_inference.batch_predict(batch_input)
         
         total_time = (time.time() - start_time) * 1000
         avg_time = total_time / len(requests)
@@ -189,6 +200,8 @@ async def batch_predict(requests: List[PredictionRequest]):
         
         return responses
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Batch prediction error on Worker {worker_id}: {e}")
         raise HTTPException(

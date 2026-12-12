@@ -1,0 +1,8 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+gateway/inferencev1/
+worker/inference_pb2.py
+worker/inference_pb2_grpc.py

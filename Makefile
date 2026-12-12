@@ -1,4 +1,4 @@
-.PHONY: help build up down logs test clean
+.PHONY: help build up down logs test clean test-grpc
 
 # デフォルトターゲット
 help:
@@ -13,7 +13,7 @@ help:
 	@echo "  make logs-gateway   - Show gateway logs"
 	@echo "  make logs-workers   - Show worker logs"
 	@echo "  make test           - Test the API"
-	@echo "  make scale-workers  - Scale workers (usage: make scale-workers N=5)"
+	@echo "  make test-grpc      - Test native gRPC and REST compatibility"
 	@echo "  make clean          - Remove all containers and images"
 	@echo "  make restart        - Restart all services"
 	@echo ""
@@ -68,13 +68,7 @@ test:
 		-H "Content-Type: application/json" \
 		-d '{"input_data": [1.0, 2.0, 3.0, 4.0]}' | python -m json.tool
 
-# Workerのスケーリング
-scale-workers:
-	@if [ -z "$(N)" ]; then \
-		echo "Usage: make scale-workers N=5"; \
-	else \
-		docker-compose -f $(COMPOSE_FILE) up -d --scale worker1=$(N); \
-	fi
+# Worker scaling: add distinct services and update WORKERS in Compose.
 
 # 再起動
 restart: down up
@@ -105,3 +99,7 @@ info:
 	@echo "http://localhost:8080/docs"
 	@echo "\n=== Gateway Health ==="
 	@curl -s http://localhost:8080/gateway/health | python -m json.tool || echo "Gateway not running"
+
+# Run the generated Python client inside the Compose network.
+test-grpc:
+	docker-compose -f $(COMPOSE_FILE) exec -T worker1 python - < test_grpc.py

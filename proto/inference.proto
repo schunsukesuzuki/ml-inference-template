@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package inference.v1;
+option go_package = "github.com/ml-inference-template/gateway/inferencev1";
+
+service InferenceService {
+  rpc Predict(PredictionRequest) returns (PredictionResponse);
+  rpc BatchPredict(BatchPredictionRequest) returns (BatchPredictionResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message PredictionRequest {
+  repeated double input_data = 1;
+  bool return_probabilities = 2;
+}
+message PredictionResponse {
+  repeated double prediction = 1;
+  string worker_id = 2;
+  double inference_time_ms = 3;
+  repeated double probabilities = 4;
+}
+message BatchPredictionRequest {
+  repeated PredictionRequest requests = 1;
+}
+message BatchPredictionResponse {
+  repeated PredictionResponse responses = 1;
+}
+message HealthRequest {}
+message HealthResponse {
+  string status = 1;
+  string worker_id = 2;
+  string gpu_id = 3;
+  bool model_loaded = 4;
+}
